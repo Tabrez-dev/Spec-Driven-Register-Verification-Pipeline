@@ -147,7 +147,7 @@
         <register>
           <name>TEST</name>
           <description>Watchdog Test</description>
-          <addressOffset>0x00000418</addressOffset>
+          <addressOffset>0x00000518</addressOffset>
           <fields>
             <field>
               <name>WDT_TEST_STALL</name>
