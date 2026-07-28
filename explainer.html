@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spec-Driven Register Verification Pipeline — Walkthrough</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --ink: #181b20;
+    --muted: #5b6472;
+    --faint: #8a929e;
+    --border: #e2e5ea;
+    --accent: #b06f0f;
+    --accent-soft: rgba(176, 111, 15, 0.12);
+    --pass: #2b8a3e; --danger: #c0392b;
+    --shadow: 0 1px 2px rgba(20, 24, 30, .05), 0 8px 24px rgba(20, 24, 30, .06);
+    --mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, "Cascadia Code", Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1216;
+      --panel: #151a21;
+      --ink: #e7eaee;
+      --muted: #97a1af;
+      --faint: #6b7482;
+      --border: #232a33;
+      --accent: #f0b429;
+      --accent-soft: rgba(240, 180, 41, 0.13);
+      --pass: #51cf66; --danger: #ff8787;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #f5f6f8; --panel: #ffffff; --ink: #181b20; --muted: #5b6472; --faint: #8a929e;
+    --border: #e2e5ea; --accent: #b06f0f; --accent-soft: rgba(176,111,15,.12); --pass: #2b8a3e; --danger: #c0392b;
+    --shadow: 0 1px 2px rgba(20,24,30,.05), 0 8px 24px rgba(20,24,30,.06);
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e1216; --panel: #151a21; --ink: #e7eaee; --muted: #97a1af; --faint: #6b7482;
+    --border: #232a33; --accent: #f0b429; --accent-soft: rgba(240,180,41,.13); --pass: #51cf66; --danger: #ff8787;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  .deck { position: relative; height: 100dvh; display: flex; flex-direction: column; }
+
+  .bar {
+    flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px clamp(20px, 5vw, 64px);
+    font-family: var(--mono); font-size: 12px; letter-spacing: .06em;
+    color: var(--faint);
+  }
+  .bar .brand { color: var(--muted); }
+  .bar .brand b { color: var(--accent); font-weight: 600; }
+  .bar .right { display: flex; align-items: center; gap: 18px; }
+  .counter { font-variant-numeric: tabular-nums; }
+  .counter b { color: var(--ink); }
+  .themebtn {
+    appearance: none; border: 1px solid var(--border); background: var(--panel);
+    color: var(--muted); width: 30px; height: 30px; border-radius: 7px; cursor: pointer;
+    font-size: 14px; line-height: 1; display: grid; place-items: center;
+  }
+  .themebtn:hover { color: var(--accent); border-color: var(--accent); }
+  .themebtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .stage { flex: 1 1 auto; position: relative; overflow: hidden; }
+  .slide {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: clamp(16px, 3vh, 40px) clamp(20px, 6vw, 88px);
+    opacity: 0; visibility: hidden; transform: translateX(24px);
+    transition: opacity .45s ease, transform .45s ease, visibility .45s;
+    overflow-y: auto;
+  }
+  .slide.active { opacity: 1; visibility: visible; transform: none; }
+  .slide.prev { transform: translateX(-24px); }
+  .wrap { width: 100%; max-width: 940px; margin: 0 auto; }
+
+  .eyebrow {
+    font-family: var(--mono); font-size: 12.5px; letter-spacing: .18em;
+    text-transform: uppercase; color: var(--accent); margin: 0 0 18px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .eyebrow::before {
+    content: ""; width: 26px; height: 2px; background: var(--accent); display: inline-block;
+  }
+  h1, h2 {
+    font-family: var(--mono); font-weight: 600; text-wrap: balance;
+    line-height: 1.12; letter-spacing: -0.01em; margin: 0 0 20px;
+  }
+  h1 { font-size: clamp(28px, 5.2vw, 54px); }
+  h2 { font-size: clamp(24px, 4vw, 40px); }
+  .lead {
+    font-size: clamp(16px, 2.1vw, 21px); line-height: 1.5; color: var(--muted);
+    max-width: 64ch; margin: 0 0 8px;
+  }
+  p.body { font-size: clamp(15px, 1.7vw, 18px); line-height: 1.6; color: var(--muted); max-width: 62ch; }
+  strong.mark { color: var(--ink); font-weight: 600; }
+
+  .sig {
+    margin-top: 36px; font-family: var(--mono); font-size: 14px; color: var(--faint);
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .sig b { color: var(--ink); font-weight: 600; }
+  .sig .dot { color: var(--accent); }
+
+  .motif {
+    display: inline-flex; gap: 8px; align-items: center; margin: 26px 0 4px;
+    font-family: var(--mono); font-size: clamp(12px, 1.6vw, 15px);
+    color: var(--muted); flex-wrap: wrap;
+  }
+  .chip {
+    border: 1px solid var(--border); background: var(--panel); color: var(--ink);
+    padding: 7px 12px; border-radius: 8px; box-shadow: var(--shadow);
+  }
+  .motif .arrow { color: var(--accent); }
+
+  /* block diagram (slide 2) */
+  .flow { display: flex; align-items: stretch; margin: 30px 0 0; flex-wrap: nowrap; }
+  .node {
+    flex: 1 1 0; min-width: 0; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .node.warn { border-color: var(--danger); }
+  .node-k { font-family: var(--mono); font-size: 11.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+  .node.warn .node-k { color: var(--danger); }
+  .node-t { font-size: 14px; color: var(--ink); line-height: 1.35; }
+  .node-s { font-size: 12.5px; color: var(--faint); font-family: var(--mono); line-height: 1.35; }
+  .edge {
+    flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 5px; padding: 0 10px; width: 108px;
+  }
+  .edge-lbl { font-family: var(--mono); font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); text-align: center; line-height: 1.3; }
+  .edge-arrow { font-size: 22px; color: var(--muted); line-height: 1; }
+  .edge.break .edge-arrow, .edge.break .edge-lbl { color: var(--danger); }
+  @media (max-width: 680px) {
+    .flow { flex-direction: column; align-items: stretch; }
+    .edge { width: auto; padding: 10px 0; }
+    .edge-arrow { transform: rotate(90deg); }
+  }
+
+  .steps { display: flex; gap: 14px; margin: 28px 0 0; flex-wrap: wrap; }
+  .step {
+    flex: 1 1 180px; min-width: 170px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 18px; box-shadow: var(--shadow); position: relative;
+  }
+  .step .n {
+    font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: .1em;
+    display: block; margin-bottom: 8px;
+  }
+  .step .t { font-size: 15px; line-height: 1.45; color: var(--ink); }
+  .note {
+    margin-top: 22px; font-family: var(--mono); font-size: 13px; color: var(--faint);
+  }
+  .note b { color: var(--ink); font-weight: 600; }
+
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 28px 0 0; }
+  .col {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 22px; box-shadow: var(--shadow);
+  }
+  .col.ai { border-color: var(--accent); }
+  .col .k {
+    font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+    margin: 0 0 10px; color: var(--muted);
+  }
+  .col.ai .k { color: var(--accent); }
+  .col h3 { margin: 0 0 8px; font-size: 18px; font-family: var(--mono); font-weight: 600; color: var(--ink); }
+  .col p { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--muted); }
+  .takeaway {
+    margin-top: 22px; font-size: clamp(15px,1.7vw,18px); line-height: 1.55; color: var(--ink);
+    max-width: 66ch; border-left: 3px solid var(--accent); padding-left: 16px;
+  }
+
+  .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 26px 0 0; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; box-shadow: var(--shadow); }
+  .card .k { font-family: var(--mono); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
+  .card ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 9px; }
+  .card li { font-size: 14.5px; line-height: 1.45; color: var(--muted); padding-left: 20px; position: relative; }
+  .card li::before { content: "\25B8"; position: absolute; left: 0; color: var(--accent); }
+  .card li b { color: var(--ink); font-weight: 600; }
+  .stack { margin-top: 22px; font-family: var(--mono); font-size: 13px; color: var(--faint); line-height: 1.9; }
+  .stack span { color: var(--ink); }
+  .link {
+    display: inline-flex; align-items: center; gap: 9px; margin-top: 18px;
+    font-family: var(--mono); font-size: 14px; color: var(--accent); text-decoration: none;
+    border: 1px solid var(--accent); padding: 10px 15px; border-radius: 8px; word-break: break-all;
+  }
+  .link:hover { background: var(--accent-soft); }
+  .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .nav {
+    flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+    padding: 16px clamp(20px, 5vw, 64px); border-top: 1px solid var(--border);
+  }
+  .dots { display: flex; gap: 10px; }
+  .dot-btn {
+    appearance: none; border: none; background: var(--border); cursor: pointer;
+    width: 9px; height: 9px; border-radius: 50%; padding: 0; transition: all .3s;
+  }
+  .dot-btn.on { background: var(--accent); width: 26px; border-radius: 5px; }
+  .dot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .arrows { display: flex; gap: 8px; }
+  .arrow-btn {
+    appearance: none; border: 1px solid var(--border); background: var(--panel); color: var(--ink);
+    width: 40px; height: 36px; border-radius: 8px; cursor: pointer; font-size: 16px; line-height: 1;
+    display: grid; place-items: center; font-family: var(--mono);
+  }
+  .arrow-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .arrow-btn:disabled { opacity: .35; cursor: default; }
+  .arrow-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .hint { font-family: var(--mono); font-size: 11.5px; color: var(--faint); letter-spacing: .04em; }
+
+  @media (max-width: 680px) {
+    .split, .cols2 { grid-template-columns: 1fr; }
+    .hint { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .slide { transition: opacity .01s; transform: none !important; }
+    .dot-btn { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="deck">
+  <div class="bar">
+    <span class="brand"><b>&#9632;</b>&nbsp; register-validation</span>
+    <span class="right">
+      <span class="counter"><b id="cur">01</b> / 05</span>
+      <button class="themebtn" id="theme" aria-label="Toggle light or dark theme">&#9681;</button>
+    </span>
+  </div>
+
+  <div class="stage" id="stage">
+
+    <section class="slide active" aria-label="Slide 1">
+      <div class="wrap">
+        <p class="eyebrow">Project walkthrough</p>
+        <h1>Spec-Driven Register&nbsp;Verification Pipeline</h1>
+        <p class="lead">When a chip&rsquo;s hardware spec changes, the tests update and check
+          themselves &mdash; automatically, with no tests written by hand.</p>
+        <div class="motif">
+          <span class="chip">spec file changes</span>
+          <span class="arrow">&rarr;</span>
+          <span class="chip">tests regenerate</span>
+          <span class="arrow">&rarr;</span>
+          <span class="chip">they compile</span>
+          <span class="arrow">&rarr;</span>
+          <span class="chip">summary on the PR</span>
+        </div>
+        <div class="sig"><b>Tabrez Ahmed</b> <span class="dot">&bull;</span> Embedded / Verification</div>
+      </div>
+    </section>
+
+    <section class="slide" aria-label="Slide 2">
+      <div class="wrap">
+        <p class="eyebrow">The problem</p>
+        <h2>A changing spec quietly breaks the tests</h2>
+        <p class="body">A chip&rsquo;s registers &mdash; the tiny control switches inside it &mdash; are
+          described in a spec file. Engineers change that file constantly: a register moves, a value
+          changes. Every change can <strong class="mark">silently break the test suite</strong>, and
+          today someone finds out by hand: comparing files, updating tests, guessing what broke.</p>
+        <div class="flow">
+          <div class="node">
+            <span class="node-k">Spec file</span>
+            <span class="node-t">the chip&rsquo;s register map</span>
+            <span class="node-s">edited constantly</span>
+          </div>
+          <div class="edge break">
+            <span class="edge-lbl">no automatic link</span>
+            <span class="edge-arrow">&#10547;</span>
+          </div>
+          <div class="node warn">
+            <span class="node-k">Test suite</span>
+            <span class="node-t">built from the spec</span>
+            <span class="node-s">silently goes stale</span>
+          </div>
+          <div class="edge">
+            <span class="edge-lbl">found late</span>
+            <span class="edge-arrow">&rarr;</span>
+          </div>
+          <div class="node">
+            <span class="node-k">By hand</span>
+            <span class="node-t">an engineer diffs the files</span>
+            <span class="node-s">updates tests, guesses what broke</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide" aria-label="Slide 3">
+      <div class="wrap">
+        <p class="eyebrow">How it works</p>
+        <h2>The spec change does the work</h2>
+        <div class="steps">
+          <div class="step"><span class="n">STEP 1</span><span class="t">Someone edits the spec in a pull request.</span></div>
+          <div class="step"><span class="n">STEP 2</span><span class="t">The pipeline regenerates the whole register test suite from the new spec.</span></div>
+          <div class="step"><span class="n">STEP 3</span><span class="t">It compiles the tests for the real chip &mdash; if they build, the change is sound.</span></div>
+          <div class="step"><span class="n">STEP 4</span><span class="t">It posts a plain-English summary of exactly what changed, right on the request.</span></div>
+        </div>
+        <p class="note"><b>781</b> registers covered &mdash; all derived from the spec, <b>none written by hand</b>.</p>
+      </div>
+    </section>
+
+    <section class="slide" aria-label="Slide 4">
+      <div class="wrap">
+        <p class="eyebrow">The design choice</p>
+        <h2>The computer does the numbers. AI only does the words.</h2>
+        <div class="split">
+          <div class="col">
+            <p class="k">Computed in code</p>
+            <h3>The facts</h3>
+            <p>Every exact number &mdash; what moved, what compiled, how many tests &mdash; is calculated
+              deterministically. Always correct, always reproducible.</p>
+          </div>
+          <div class="col ai">
+            <p class="k">Optional</p>
+            <h3>The narrative</h3>
+            <p>An AI reads the change and writes the human-readable summary. It never touches a number,
+              and can be switched off entirely.</p>
+          </div>
+        </div>
+        <p class="takeaway">The whole ~2&nbsp;MB spec never goes to the AI &mdash; only the small change does.
+          So it&rsquo;s fast, cheap, and still correct even with the AI turned off.</p>
+      </div>
+    </section>
+
+    <section class="slide" aria-label="Slide 5">
+      <div class="wrap">
+        <p class="eyebrow">What it demonstrates</p>
+        <h2>A small system, understood completely</h2>
+        <div class="cols2">
+          <div class="card">
+            <p class="k">Working today</p>
+            <ul>
+              <li>Live on <b>GitHub Actions</b>, running on real pull requests</li>
+              <li>Real chip: <b>TI&nbsp;TM4C123</b>, 781 registers</li>
+              <li>Posts an impact summary on <b>every</b> spec change</li>
+            </ul>
+          </div>
+          <div class="card">
+            <p class="k">Honest scope</p>
+            <ul>
+              <li>Tests are generated and <b>compiled</b>, not yet run on an emulator &mdash; that&rsquo;s the next phase</li>
+              <li>Generation uses the open-source <b>keelhaul</b> tool; I built the pipeline, checks, and reporting around it</li>
+            </ul>
+          </div>
+        </div>
+        <p class="stack">GitHub Actions <span>&bull;</span> Rust cross-compilation <span>&bull;</span> Python <span>&bull;</span> CMSIS-SVD <span>&bull;</span> applied LLM</p>
+        <a class="link" href="https://github.com/Tabrez-dev/Spec-Driven-Register-Verification-Pipeline" target="_blank" rel="noopener">github.com/Tabrez-dev/Spec-Driven-Register-Verification-Pipeline</a>
+      </div>
+    </section>
+
+  </div>
+
+  <div class="nav">
+    <div class="dots" id="dots" role="tablist" aria-label="Slides"></div>
+    <span class="hint">&larr; &rarr; arrow keys to move</span>
+    <div class="arrows">
+      <button class="arrow-btn" id="prev" aria-label="Previous slide">&larr;</button>
+      <button class="arrow-btn" id="next" aria-label="Next slide">&rarr;</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+    var n = slides.length, i = 0;
+    var cur = document.getElementById('cur');
+    var prev = document.getElementById('prev');
+    var next = document.getElementById('next');
+    var dotsWrap = document.getElementById('dots');
+    var pad = function (x) { return (x < 10 ? '0' : '') + x; };
+
+    var dots = slides.map(function (_, k) {
+      var b = document.createElement('button');
+      b.className = 'dot-btn' + (k === 0 ? ' on' : '');
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-label', 'Go to slide ' + (k + 1));
+      b.addEventListener('click', function () { go(k); });
+      dotsWrap.appendChild(b);
+      return b;
+    });
+
+    function go(k) {
+      k = Math.max(0, Math.min(n - 1, k));
+      if (k === i) return;
+      slides[i].classList.remove('active');
+      slides[i].classList.toggle('prev', k > i);
+      i = k;
+      slides[i].classList.remove('prev');
+      slides[i].classList.add('active');
+      dots.forEach(function (d, j) { d.classList.toggle('on', j === i); });
+      cur.textContent = pad(i + 1);
+      prev.disabled = i === 0;
+      next.disabled = i === n - 1;
+    }
+
+    prev.addEventListener('click', function () { go(i - 1); });
+    next.addEventListener('click', function () { go(i + 1); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') { go(i + 1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { go(i - 1); }
+      else if (e.key === 'Home') { go(0); }
+      else if (e.key === 'End') { go(n - 1); }
+      else if (e.key >= '1' && e.key <= '9') { go(parseInt(e.key, 10) - 1); }
+    });
+    prev.disabled = true;
+
+    var root = document.documentElement;
+    var tbtn = document.getElementById('theme');
+    tbtn.addEventListener('click', function () {
+      var isDark = (root.getAttribute('data-theme') === 'dark') ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    });
+  })();
+</script>
+</body>
+</html>
